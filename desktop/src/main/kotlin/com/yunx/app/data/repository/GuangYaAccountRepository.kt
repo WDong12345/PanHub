@@ -145,6 +145,15 @@ class GuangYaAccountRepository(
         dao.clear()
     }
 
+    /**
+     * 切换主账号后重置缓存：`accessExpiresAt` 记的是上一个账号 token 的到期时间，
+     * 不清的话新账号会被误判为「仍在有效期内」，直接拿它自己的 accessToken 去请求（通常已过期）。
+     */
+    fun resetAccountCache() {
+        cachedDeviceId = null
+        accessExpiresAt = 0L
+    }
+
     /** 令牌到期时间（毫秒）；expiresIn<=0 表示未知（记 0，下次会尝试刷新）。 */
     private fun expiryOf(tokens: GuangYaTokens): Long =
         if (tokens.expiresIn > 0) System.currentTimeMillis() + tokens.expiresIn * 1000L else 0L

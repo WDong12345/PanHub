@@ -93,6 +93,14 @@ class UCAccountRepository(
     }
 
     /**
+     * 切换主账号后重置刷新节流：新账号的 Cookie 是它自己登录时拿到的，
+     * 若沿用旧账号的 lastRefreshTs，会在节流窗口内跳过刷新，拿旧 __puus 去请求。
+     */
+    fun resetSessionThrottle() {
+        lastRefreshTs = 0L
+    }
+
+    /**
      * 取指定账号可用的 Cookie（多账号下载轮到非主账号时用）。
      * 主账号沿用 [getFreshCookie] 的时间节流刷新；其他账号按需刷新一次并落库。
      */

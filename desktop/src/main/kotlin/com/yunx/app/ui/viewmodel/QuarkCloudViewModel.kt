@@ -159,6 +159,30 @@ class QuarkCloudViewModel(
         load("0", emptyList())
     }
 
+    /**
+     * 主账号切换后重置浏览状态：回到根目录并丢弃所有「属于上一个账号」的临时状态。
+     *
+     * ★ 必须做：这个 VM 是应用级单例，`init` 只在启动时跑一次。切换账号只改了数据库里的
+     *   主账号标记，若不在这里重载，列表、目录栈、目录树缓存、多选与弹窗都还停留在旧账号，
+     *   而取链用的 Cookie 已经是新账号 —— 表现为「切号了但网盘里还是旧账号的文件」。
+     */
+    fun resetForAccountSwitch() {
+        actionFile = null
+        shareResult = null
+        downloadLink = null
+        pendingDownload = null
+        pendingSaveDir = ""
+        downloadCancelRequested = false
+        exitMultiSelect()
+        dirTree.reset()
+        moveDirStack.clear()
+        moveNameStack.clear()
+        _moveUiState.value = QuarkCloudUiState.Loading
+        dirStack.clear()
+        nameStack.clear()
+        load("0", emptyList())
+    }
+
     /** 进入文件夹 */
     fun openFolder(file: ShareFile) {
         dirStack.addLast(file.fid)

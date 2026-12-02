@@ -260,7 +260,22 @@ class XunleiApi(
 
     /** 缓存当前用户 ID（从 access_token JWT 解析），供 captcha/init 的 meta 使用 */
     fun cacheUserId(accessToken: String) {
-        if (currentUserId.isBlank()) currentUserId = jwtSub(accessToken)
+        val sub = jwtSub(accessToken)
+        // ★ 换账号时必须覆盖：旧实现只在为空时写入，切号后 captcha/init 会一直带旧账号 user_id
+        if (sub.isNotBlank() && sub != currentUserId) currentUserId = sub
+    }
+
+    /**
+     * 清空进程级会话缓存（切换主账号 / 登出时调用）。
+     *
+     * ★ panRequest 会优先使用 [currentAccessToken]（401 刷新后的新 token），
+     *   captcha/init 的 meta 会带 [currentUserId]，captcha 又按设备号缓存 ——
+     *   这三处只要残留旧账号的值，切号后请求与验证码就仍以旧身份发出。
+     */
+    fun clearSessionCache() {
+        currentAccessToken = ""
+        currentUserId = ""
+        refreshedCaptchas.clear()
     }
 
     /**

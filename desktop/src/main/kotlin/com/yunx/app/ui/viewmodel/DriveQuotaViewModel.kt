@@ -21,7 +21,9 @@ import com.yunx.app.data.network.model.QuotaInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -81,84 +83,113 @@ class DriveQuotaViewModel(
     /** 是否加载中 */
     val loading = MutableStateFlow(false)
 
+    /** 当前加载任务：切号重载时先取消，避免旧账号的响应把新账号的用量覆盖回去 */
+    private var loadJob: Job? = null
+
+    /**
+     * 切换主账号后强制重算：先清掉上一个账号的用量（否则新账号没配额接口或查询失败时，
+     * 界面会把旧账号的数字当成新账号的显示），再按新账号重新拉取。
+     */
+    fun reloadAll() {
+        _quarkQuota.value = null
+        _ucQuota.value = null
+        _xunleiQuota.value = null
+        _baiduQuota.value = null
+        _c139Quota.value = null
+        _pan123Quota.value = null
+        _pan115Quota.value = null
+        _guangyaQuota.value = null
+        _ilanzouQuota.value = null
+        startLoad()
+    }
+
     /** 并发加载全部已登录平台的空间（各平台独立请求，互不阻塞；未登录平台自动跳过） */
     fun loadAll() {
         if (loading.value) return // 防止下拉刷新与进入页面初始化重复触发
+        startLoad()
+    }
+
+    private fun startLoad() {
+        loadJob?.cancel()
         loading.value = true
-        viewModelScope.launch {
-            coroutineScope {
-                // 夸克
-                launch {
-                    val qc = quarkCookie()
-                    if (qc != null) {
-                        _quarkQuota.value = runCatching { quarkApi.getQuota(qc) }.getOrNull()
+        loadJob = viewModelScope.launch {
+            try {
+                coroutineScope {
+                    // 夸克
+                    launch {
+                        val qc = quarkCookie()
+                        if (qc != null) {
+                            _quarkQuota.value = runCatching { quarkApi.getQuota(qc) }.getOrNull()
+                        }
                     }
-                }
-                // UC
-                launch {
-                    val uc = ucCookie()
-                    if (uc != null) {
-                        _ucQuota.value = runCatching { ucApi.getQuota(uc) }.getOrNull()
+                    // UC
+                    launch {
+                        val uc = ucCookie()
+                        if (uc != null) {
+                            _ucQuota.value = runCatching { ucApi.getQuota(uc) }.getOrNull()
+                        }
                     }
-                }
-                // 迅雷
-                launch {
-                    val xl = xunleiToken()
-                    if (xl != null) {
-                        val deviceId = xunleiDeviceId() ?: ""
-                        val captcha = xunleiCaptcha() ?: ""
-                        _xunleiQuota.value = runCatching { xunleiApi.getQuota(xl, deviceId, captcha) }.getOrNull()
+                    // 迅雷
+                    launch {
+                        val xl = xunleiToken()
+                        if (xl != null) {
+                            val deviceId = xunleiDeviceId() ?: ""
+                            val captcha = xunleiCaptcha() ?: ""
+                            _xunleiQuota.value = runCatching { xunleiApi.getQuota(xl, deviceId, captcha) }.getOrNull()
+                        }
                     }
-                }
-                // 百度
-                launch {
-                    val bd = baiduCookie()
-                    if (bd != null) {
-                        _baiduQuota.value = runCatching { baiduApi.getQuota(bd) }.getOrNull()
+                    // 百度
+                    launch {
+                        val bd = baiduCookie()
+                        if (bd != null) {
+                            _baiduQuota.value = runCatching { baiduApi.getQuota(bd) }.getOrNull()
+                        }
                     }
-                }
-                // 139
-                launch {
-                    val c139 = c139Cookie()
-                    if (c139 != null) {
-                        _c139Quota.value = runCatching { c139Api.getQuota(c139) }.getOrNull()
+                    // 139
+                    launch {
+                        val c139 = c139Cookie()
+                        if (c139 != null) {
+                            _c139Quota.value = runCatching { c139Api.getQuota(c139) }.getOrNull()
+                        }
                     }
-                }
-                // 123
-                launch {
-                    val p123 = pan123Token()
-                    if (p123 != null) {
-                        _pan123Quota.value = runCatching { pan123Api.getQuota(p123) }.getOrNull()
+                    // 123
+                    launch {
+                        val p123 = pan123Token()
+                        if (p123 != null) {
+                            _pan123Quota.value = runCatching { pan123Api.getQuota(p123) }.getOrNull()
+                        }
                     }
-                }
-                // 115
-                launch {
-                    val p115 = pan115Cookie()
-                    if (p115 != null) {
-                        _pan115Quota.value = runCatching { pan115Api.getQuota(p115) }.getOrNull()
+                    // 115
+                    launch {
+                        val p115 = pan115Cookie()
+                        if (p115 != null) {
+                            _pan115Quota.value = runCatching { pan115Api.getQuota(p115) }.getOrNull()
+                        }
                     }
-                }
-                // 光鸭（配额接口同时需要 accessToken 与设备标识）
-                launch {
-                    val gy = guangyaAccount()
-                    if (gy != null && gy.accessToken.isNotBlank()) {
-                        _guangyaQuota.value = runCatching {
-                            guangyaApi.getQuota(gy.accessToken, GuangYaDevice(gy.deviceId, gy.deviceSign))
-                        }.getOrNull()
+                    // 光鸭（配额接口同时需要 accessToken 与设备标识）
+                    launch {
+                        val gy = guangyaAccount()
+                        if (gy != null && gy.accessToken.isNotBlank()) {
+                            _guangyaQuota.value = runCatching {
+                                guangyaApi.getQuota(gy.accessToken, GuangYaDevice(gy.deviceId, gy.deviceSign))
+                            }.getOrNull()
+                        }
                     }
-                }
-                // 蓝奏云优享版
-                launch {
-                    val il = ilanzouAccount()
-                    if (il != null && il.appToken.isNotBlank()) {
-                        _ilanzouQuota.value = runCatching {
-                            ilanzouApi.getQuota(il.appToken, il.uuid)
-                        }.getOrNull()
+                    // 蓝奏云优享版
+                    launch {
+                        val il = ilanzouAccount()
+                        if (il != null && il.appToken.isNotBlank()) {
+                            _ilanzouQuota.value = runCatching {
+                                ilanzouApi.getQuota(il.appToken, il.uuid)
+                            }.getOrNull()
+                        }
                     }
+                    // 蓝奏云：官方无配额接口，不提供用量展示
                 }
-                // 蓝奏云：官方无配额接口，不提供用量展示
+            } finally {
+                // 被 reloadAll 取消时新任务已经接管 loading，这里不能把它改回 false
+                if (isActive) loading.value = false
             }
-            loading.value = false
         }
     }
 

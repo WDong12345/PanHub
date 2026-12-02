@@ -108,9 +108,15 @@ class ILanzouResolveRepository(
 
     /** 设备标识：优先复用账号里已保存的，其次请求服务端，最后进程内缓存（匿名解析也可用）。 */
     private suspend fun uuid(): String {
-        cachedUuid?.let { return it }
+        // ★ 账号优先于进程内缓存：切换主账号后缓存里还是上一个账号的 uuid，
+        //   先读缓存会让新账号的请求带旧身份。缓存只用于「当前账号也没有」的匿名兜底。
         val existing = accountRepository.getAccount()?.uuid?.takeIf { isValidUuid(it) }
-        val value = existing ?: api.getUuid()
+        if (existing != null) {
+            cachedUuid = existing
+            return existing
+        }
+        cachedUuid?.let { return it }
+        val value = api.getUuid()
         cachedUuid = value
         return value
     }

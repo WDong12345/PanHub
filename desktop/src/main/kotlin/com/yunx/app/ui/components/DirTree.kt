@@ -131,6 +131,16 @@ class DirTreeState(
         }
     }
 
+    /**
+     * 主账号切换后清空全部展开与子目录缓存：旧账号的目录 id 在新账号下没有意义，
+     * 留着会让树显示上一账号的分支、甚至让 reveal 跳进一个不存在的目录。
+     */
+    fun reset() {
+        children.clear()
+        expanded.clear()
+        loading.clear()
+    }
+
     /** 丢弃子目录缓存（刷新 / 新建文件夹 / 转存落地后调用），仍展开的分支重新拉一次 */
     fun invalidate() {
         children.clear()

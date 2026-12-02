@@ -138,6 +138,25 @@ class LanzouCloudViewModel(
         load(LanzouConstants.ROOT_FOLDER_ID, emptyList())
     }
 
+    /** 主账号切换后重置浏览状态（原因见 [QuarkCloudViewModel.resetForAccountSwitch]） */
+    fun resetForAccountSwitch() {
+        actionFile = null
+        shareResult = null
+        downloadLink = null
+        pendingDownload = null
+        pendingSaveDir = ""
+        downloadCancelRequested = false
+        exitMultiSelect()
+        dirTree.reset()
+        moveDirStack.clear()
+        moveNameStack.clear()
+        _moveUiState.value = LanzouCloudUiState.Loading
+        cachedCreds = null
+        dirStack.clear()
+        nameStack.clear()
+        load(LanzouConstants.ROOT_FOLDER_ID, emptyList())
+    }
+
     fun openFolder(file: ShareFile) {
         val dirId = folderNumeric(file.fid)
         dirStack.addLast(dirId)

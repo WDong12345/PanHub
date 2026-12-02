@@ -169,6 +169,7 @@ import com.yunx.app.ui.viewmodel.BaiduCloudViewModel
 import com.yunx.app.ui.viewmodel.BookmarkViewModel
 import com.yunx.app.ui.viewmodel.C139AccountViewModel
 import com.yunx.app.ui.viewmodel.C139CloudViewModel
+import com.yunx.app.ui.viewmodel.detectAccountSwitches
 import com.yunx.app.ui.viewmodel.DownloadViewModel
 import com.yunx.app.ui.viewmodel.DriveQuotaViewModel
 import com.yunx.app.ui.viewmodel.GuangYaAccountViewModel
@@ -680,6 +681,79 @@ fun MainScreen(
     val ilanzouAccount by ilanzouViewModel.ilanzouAccount.collectAsState()
     val lanzouAccount by lanzouViewModel.lanzouAccount.collectAsState()
 
+    // ===== 主账号切换：重置各平台的浏览状态 =====
+    // ★ 各网盘 ViewModel 是应用级单例，只在进程启动时 loadRoot 一次；「设为主账号」改的是
+    //   数据库里的标记，取链用的 Cookie 会立刻切到新账号，但列表/目录栈/目录树仍停在旧账号 →
+    //   表现为「切号后网盘里还是旧账号的文件」。这里按主账号 id 的变化做一次完整重置。
+    //   key 用 id 而不是 cookie：cookie 会随 __puus 刷新频繁变化，用它会导致反复重载。
+    val accountResetters: List<() -> Unit> = listOf(
+        {
+            repository.resetSessionThrottle()
+            quarkCloudViewModel.resetForAccountSwitch()
+        },
+        {
+            ucRepository.resetSessionThrottle()
+            ucCloudViewModel.resetForAccountSwitch()
+        },
+        {
+            xunleiApi.clearSessionCache()
+            xunleiCloudViewModel.resetForAccountSwitch()
+        },
+        {
+            // bdstoken 按账号不同，缓存跨账号复用会让新账号的列表请求返回 errno=-6
+            baiduApi.clearSessionCache()
+            baiduCloudViewModel.resetForAccountSwitch()
+        },
+        { c139CloudViewModel.resetForAccountSwitch() },
+        { pan123CloudViewModel.resetForAccountSwitch() },
+        { pan115CloudViewModel.resetForAccountSwitch() },
+        {
+            guangyaRepository.resetAccountCache()
+            guangyaCloudViewModel.resetForAccountSwitch()
+        },
+        { ilanzouCloudViewModel.resetForAccountSwitch() },
+        { lanzouCloudViewModel.resetForAccountSwitch() }
+    )
+    // 平台 → 重置器：登录页保存成功（onSaved）时按平台取用
+    val resetByPlatform: Map<String, () -> Unit> = mapOf(
+        DownloadPlatform.QUARK to accountResetters[0],
+        DownloadPlatform.UC to accountResetters[1],
+        DownloadPlatform.XUNLEI to accountResetters[2],
+        DownloadPlatform.BAIDU to accountResetters[3],
+        DownloadPlatform.C139 to accountResetters[4],
+        DownloadPlatform.PAN123 to accountResetters[5],
+        DownloadPlatform.PAN115 to accountResetters[6],
+        DownloadPlatform.GUANGYA to accountResetters[7],
+        DownloadPlatform.ILANZOU to accountResetters[8],
+        DownloadPlatform.LANZOU to accountResetters[9]
+    )
+    val primaryIds = listOf(
+        quarkAccount?.id, ucAccount?.id, xunleiAccount?.id, baiduAccount?.id,
+        c139Account?.id, pan123Account?.id, pan115Account?.id,
+        guangyaAccount?.id, ilanzouAccount?.id, lanzouAccount?.id
+    )
+    val seenPrimaryIds = remember { mutableStateOf(primaryIds) }
+    LaunchedEffect(primaryIds) {
+        val previous = seenPrimaryIds.value
+        seenPrimaryIds.value = primaryIds
+        // 只在「已登录账号 A → 已登录账号 B」时重置（启动首帧 / 登出 / 同 id 重登都不算，见函数注释）
+        val switched = detectAccountSwitches(previous, primaryIds)
+        switched.forEach { index -> accountResetters[index]() }
+        if (switched.isNotEmpty()) driveQuotaViewModel.reloadAll()
+    }
+
+    /**
+     * 登录完成后的统一收尾：重置该平台的浏览状态并重算用量。
+     *
+     * ★ 为什么不能只靠上面的 id 变化：日常重登会**覆盖同一行**（id 仍是 `quark`），
+     *   登出再登录也是 null→`quark` —— 两种情况下 id 都没「从一个已登录账号变成另一个」，
+     *   但 Cookie 已经换了，列表必须重载，否则会拿旧会话的数据继续展示。
+     */
+    val onAccountSaved: (String) -> Unit = { platform ->
+        resetByPlatform[platform]?.invoke()
+        driveQuotaViewModel.reloadAll()
+    }
+
     // 解析页发起下载后，自动切换到「下载」Tab
     // 入队后不自动切页：连续下载多个文件时切来切去反而打断操作
     LaunchedEffect(resolveViewModel.downloadStarted) {
@@ -693,7 +767,7 @@ fun MainScreen(
         QuarkLoginScreen(
             viewModel = viewModel,
             onBack = { viewModel.cancelAddAccount(); showQuarkLogin = false },
-            onSaved = { showQuarkLogin = false }
+            onSaved = { showQuarkLogin = false; onAccountSaved(DownloadPlatform.QUARK) }
         )
         return
     }
@@ -703,7 +777,7 @@ fun MainScreen(
         UCLoginScreen(
             viewModel = ucViewModel,
             onBack = { ucViewModel.cancelAddAccount(); showUCLogin = false },
-            onSaved = { showUCLogin = false }
+            onSaved = { showUCLogin = false; onAccountSaved(DownloadPlatform.UC) }
         )
         return
     }
@@ -716,7 +790,7 @@ fun MainScreen(
                 showXunleiWebLogin = false
                 showXunleiLogin = true
             },
-            onSaved = { showXunleiWebLogin = false }
+            onSaved = { showXunleiWebLogin = false; onAccountSaved(DownloadPlatform.XUNLEI) }
         )
         return
     }
@@ -728,7 +802,7 @@ fun MainScreen(
         XunleiLoginScreen(
             viewModel = xunleiViewModel,
             onBack = { xunleiViewModel.cancelAddAccount(); showXunleiLogin = false },
-            onSaved = { showXunleiLogin = false },
+            onSaved = { showXunleiLogin = false; onAccountSaved(DownloadPlatform.XUNLEI) },
             onVerify = { url, deviceId ->
                 xunleiVerifyUrl = url
                 xunleiVerifyDeviceId = deviceId
@@ -749,7 +823,7 @@ fun MainScreen(
         BaiduLoginScreen(
             viewModel = baiduViewModel,
             onBack = { baiduViewModel.cancelAddAccount(); showBaiduLogin = false },
-            onSaved = { showBaiduLogin = false }
+            onSaved = { showBaiduLogin = false; onAccountSaved(DownloadPlatform.BAIDU) }
         )
         return
     }
@@ -759,7 +833,7 @@ fun MainScreen(
         C139LoginScreen(
             viewModel = c139ViewModel,
             onBack = { c139ViewModel.cancelAddAccount(); showC139Login = false },
-            onSaved = { showC139Login = false }
+            onSaved = { showC139Login = false; onAccountSaved(DownloadPlatform.C139) }
         )
         return
     }
@@ -769,7 +843,7 @@ fun MainScreen(
         Pan115LoginScreen(
             viewModel = pan115ViewModel,
             onBack = { pan115ViewModel.cancelAddAccount(); showPan115Login = false },
-            onSaved = { showPan115Login = false }
+            onSaved = { showPan115Login = false; onAccountSaved(DownloadPlatform.PAN115) }
         )
         return
     }
@@ -1314,7 +1388,7 @@ fun MainScreen(
             Pan123LoginScreen(
                 viewModel = pan123ViewModel,
                 onBack = { pan123ViewModel.cancelAddAccount(); showPan123Login = false },
-                onSaved = { showPan123Login = false }
+                onSaved = { showPan123Login = false; onAccountSaved(DownloadPlatform.PAN123) }
             )
         }
 
@@ -1322,7 +1396,7 @@ fun MainScreen(
             GuangYaLoginScreen(
                 viewModel = guangyaViewModel,
                 onBack = { guangyaViewModel.cancelAddAccount(); showGuangYaLogin = false },
-                onSaved = { showGuangYaLogin = false }
+                onSaved = { showGuangYaLogin = false; onAccountSaved(DownloadPlatform.GUANGYA) }
             )
         }
 
@@ -1330,7 +1404,7 @@ fun MainScreen(
             ILanzouLoginScreen(
                 viewModel = ilanzouViewModel,
                 onBack = { ilanzouViewModel.cancelAddAccount(); showILanzouLogin = false },
-                onSaved = { showILanzouLogin = false }
+                onSaved = { showILanzouLogin = false; onAccountSaved(DownloadPlatform.ILANZOU) }
             )
         }
 
@@ -1338,7 +1412,7 @@ fun MainScreen(
             LanzouLoginScreen(
                 viewModel = lanzouViewModel,
                 onBack = { lanzouViewModel.cancelAddAccount(); showLanzouLogin = false },
-                onSaved = { showLanzouLogin = false }
+                onSaved = { showLanzouLogin = false; onAccountSaved(DownloadPlatform.LANZOU) }
             )
         }
 

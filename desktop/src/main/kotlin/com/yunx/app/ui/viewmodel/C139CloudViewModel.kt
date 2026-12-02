@@ -94,6 +94,24 @@ class C139CloudViewModel(
         load("/", emptyList())
     }
 
+    /** 主账号切换后重置浏览状态（原因见 [QuarkCloudViewModel.resetForAccountSwitch]） */
+    fun resetForAccountSwitch() {
+        actionFile = null
+        shareResult = null
+        downloadLink = null
+        pendingDownload = null
+        pendingSaveDir = ""
+        downloadCancelRequested = false
+        exitMultiSelect()
+        dirTree.reset()
+        moveDirStack.clear()
+        moveNameStack.clear()
+        _moveUiState.value = C139CloudUiState.Loading
+        dirStack.clear()
+        nameStack.clear()
+        load("/", emptyList())
+    }
+
     fun openFolder(file: ShareFile) {
         dirStack.addLast(file.fid)
         nameStack.addLast(file.fname)
